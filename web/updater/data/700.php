@@ -13,6 +13,12 @@ foreach ($auth as $setting => $value) {
     $this->dbs->execute();
 }
 
+// Native prepares cannot bind a character set identifier in CREATE TABLE.
+$charset = DB_CHARSET;
+if (!preg_match('/^[A-Za-z0-9_]+$/D', $charset)) {
+    throw new \RuntimeException('Migration 700: invalid DB_CHARSET. Check config.php.');
+}
+
 $this->dbs->query(
     "CREATE TABLE IF NOT EXISTS `:prefix_login_tokens` (
         `jti` varchar(16) NOT NULL,
@@ -20,9 +26,7 @@ $this->dbs->query(
         `lastAccessed` int(11) NOT NULL,
         PRIMARY KEY (`jti`),
         UNIQUE KEY `secret` (`secret`)
-    ) ENGINE=InnoDB DEFAULT CHARSET=:charset;"
+    ) ENGINE=InnoDB DEFAULT CHARSET=" . $charset . ";"
 );
-
-$this->dbs->bind(':charset', DB_CHARSET);
 
 return $this->dbs->execute();
