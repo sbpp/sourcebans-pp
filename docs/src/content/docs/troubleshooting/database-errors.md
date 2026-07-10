@@ -72,6 +72,14 @@ More rarely, the **initial connection** times out. If your
 `connect_timeout` is set to only a few seconds, bump it to ten or
 more. Useful on slow long-distance connections.
 
+### In-game ban checks
+
+`sbpp_main` retries a failed connection after `RetryTime` seconds
+(`sourcebans.cfg`). Players can join while the database is offline.
+The plugin checks pending bans once the connection recovers.
+If `sm_addban`, `sm_banip` or `sm_unban` reports that the database is
+unavailable, run the command again after it reconnects.
+
 ## MySQL server has gone away
 
 > `MySQL server has gone away` or
