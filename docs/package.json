@@ -14,7 +14,7 @@
     "capture": "node scripts/capture.mjs"
   },
   "dependencies": {
-    "@astrojs/sitemap": "^3.7.4",
+    "@astrojs/sitemap": "^3.7.6",
     "@astrojs/starlight": "^0.42.5",
     "astro": "^7.4.12",
     "sharp": "^0.35.5"
