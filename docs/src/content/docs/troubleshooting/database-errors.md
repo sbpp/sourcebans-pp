@@ -126,9 +126,12 @@ if you can't decipher it.
 
 > `Incorrect string value: '\xF0\x9F…' for column …`
 
-The DB or table is using the 3-byte `utf8` charset alias instead of
-real `utf8mb4`. A player name with emoji or 4-byte CJK characters
-won't fit.
+Check whether the table uses the 3-byte `utf8` alias instead of
+`utf8mb4`. A player name with emoji or 4-byte CJK characters won't fit.
+
+`sbpp_comms` skips malformed UTF-8 bytes in player names before saving
+blocks and when reading old queue entries. If no valid bytes remain in
+a nonempty name, it uses the player's Steam ID.
 
 The fix is to convert the database (and its tables) to `utf8mb4`:
 
