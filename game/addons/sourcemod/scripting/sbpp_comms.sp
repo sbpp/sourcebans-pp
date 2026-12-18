@@ -1695,12 +1695,19 @@ public void Query_UnBlockUpdate(Database db, DBResultSet results, const char[] e
 	}
 }
 
-// ProcessQueueCallback is called as the result of selecting all the rows from the queue table
 public void Query_ProcessQueue(Database db, DBResultSet results, const char[] error, any data)
 {
 	if (results == null || error[0])
 	{
 		LogError("Query_ProcessQueue failed: %s", error);
+		return;
+	}
+
+	// db belongs to SQLite. MySQL may have disconnected during the queue read;
+	// GotDatabase will read the still-pending rows again on reconnect.
+	if (g_hDatabase == null)
+	{
+		DB_Connect();
 		return;
 	}
 
@@ -1734,16 +1741,15 @@ public void Query_ProcessQueue(Database db, DBResultSet results, const char[] er
 		results.FetchString(7, adminIp, sizeof(adminIp));
 		int type = results.FetchInt(8);
 
-		if (DB_Connect()) {
-			db.Escape(auth, sAuthEscaped, sizeof(sAuthEscaped));
-			db.Escape(name, banName, sizeof(banName));
-			db.Escape(reason, banReason, sizeof(banReason));
-			db.Escape(adminAuth, sAdmAuthEscaped, sizeof(sAdmAuthEscaped));
-			db.Escape(adminAuth[8], sAdmAuthYZEscaped, sizeof(sAdmAuthYZEscaped));
-		}
-		else
+		if (!g_hDatabase.Escape(auth, sAuthEscaped, sizeof(sAuthEscaped))
+			|| !g_hDatabase.Escape(name, banName, sizeof(banName))
+			|| !g_hDatabase.Escape(reason, banReason, sizeof(banReason))
+			|| !g_hDatabase.Escape(adminAuth, sAdmAuthEscaped, sizeof(sAdmAuthEscaped))
+			|| !g_hDatabase.Escape(adminAuth[8], sAdmAuthYZEscaped, sizeof(sAdmAuthYZEscaped)))
+		{
+			LogError("Query_ProcessQueue: failed to escape queue row id %d", id);
 			continue;
-		// all blocks should be entered into db!
+		}
 
 		FormatEx(query, sizeof(query),
 			"INSERT INTO	 %s_comms (authid, name, created, ends, length, reason, aid, adminIp, sid, type) \
@@ -1754,14 +1760,14 @@ public void Query_ProcessQueue(Database db, DBResultSet results, const char[] er
 		#if defined LOG_QUERIES
 		LogToFile(logQuery, "Query_ProcessQueue. QUERY: %s", query);
 		#endif
-		db.Query(Query_AddBlockFromQueue, query, id);
+		g_hDatabase.Query(Query_AddBlockFromQueue, query, id);
 	}
 }
 
 public void Query_AddBlockFromQueue(Database db, DBResultSet results, const char[] error, any data)
 {
 	char query[512];
-	if (error[0] == '\0')
+	if (results != null && !error[0])
 	{
 		// The insert was successful so delete the record from the queue
 		FormatEx(query, sizeof(query),
@@ -1772,6 +1778,10 @@ public void Query_AddBlockFromQueue(Database db, DBResultSet results, const char
 		LogToFile(logQuery, "Query_AddBlockFromQueue. QUERY: %s", query);
 		#endif
 		SQLiteDB.Query(Query_ErrorCheck, query);
+	}
+	else
+	{
+		LogError("Query_AddBlockFromQueue: insert of queue row id %d failed: %s", data, error);
 	}
 }
 

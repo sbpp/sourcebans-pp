@@ -37,6 +37,12 @@ check, in order:
    a "Remote MySQL" or "Allowed hosts" setting to whitelist the
    panel's IP.
 
+## Queued communication blocks
+
+If `sbpp_comms` logs `Query_AddBlockFromQueue` with a row ID, check
+the database error on that line. Failed inserts stay in the local
+SQLite queue. Fix the error and reconnect the plugin to retry.
+
 ## Can't connect to MySQL server
 
 > `Can't connect to MySQL server on '…'`
