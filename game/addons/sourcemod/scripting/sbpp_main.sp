@@ -365,7 +365,7 @@ public void OnClientAuthorized(int client, const char[] auth)
 // Queries the ban tables for a connected, authorized client. Safe to call
 // repeatedly: it no-ops once the client passed a check, while a query is in
 // flight or a retry is scheduled, and while the database is unavailable
-// (GotDatabase re-runs it for everyone once the connection is up).
+// (RunInitQueries re-runs it for everyone once the connection is up).
 void CheckClientBan(int client)
 {
 	if (PlayerStatus[client] || PlayerCheckPending[client] || PlayerRecheck[client] != INVALID_HANDLE || DB == INVALID_HANDLE)
@@ -433,7 +433,7 @@ public void OnRebuildAdminCache(AdminCachePart part)
 		}
 	}
 	else {
-		GotDatabase(DB, "", 0);
+		RunInitQueries();
 	}
 }
 
@@ -570,6 +570,15 @@ public Action CommandBan(int client, int args)
 	return Plugin_Handled;
 }
 
+bool BanDatabaseReady(int client)
+{
+	if (DB != null)
+		return true;
+
+	ReplyToCommand(client, "%sBan database unavailable. Try again later.", Prefix);
+	return false;
+}
+
 public Action CommandBanIp(int client, int args)
 {
 	if (args < 2)
@@ -577,6 +586,9 @@ public Action CommandBanIp(int client, int args)
 		ReplyToCommand(client, "%sUsage: sm_banip <ip|#userid|name> <time> [reason]", Prefix);
 		return Plugin_Handled;
 	}
+
+	if (!BanDatabaseReady(client))
+		return Plugin_Handled;
 
 	int len, next_len;
 	char Arguments[256], arg[MAX_AUTHID_LENGTH], time[20];
@@ -678,6 +690,9 @@ public Action CommandUnban(int client, int args)
 		return Plugin_Handled;
 	}
 
+	if (!BanDatabaseReady(client))
+		return Plugin_Handled;
+
 	int len;
 	char Arguments[256], arg[MAX_AUTHID_LENGTH], adminAuth[MAX_AUTHID_LENGTH];
 
@@ -745,6 +760,9 @@ public Action CommandAddBan(int client, int args)
 		ReplyToCommand(client, "%s%t", Prefix, "Can Not Add Ban", WebsiteAddress);
 		return Plugin_Handled;
 	}
+
+	if (!BanDatabaseReady(client))
+		return Plugin_Handled;
 
 	char arg_string[256], time[16], authid[MAX_AUTHID_LENGTH];
 
@@ -1140,20 +1158,66 @@ stock void ResetMenu()
 
 // QUERY CALL BACKS //
 
-public void GotDatabase(Database db, const char[] error, any data)
+// Keep the connect guard set across both the wait and the probe. The timer
+// must survive a map change or an outage can leave the guard set indefinitely.
+void ScheduleReconnect()
 {
-	if (db == INVALID_HANDLE)
+	g_bConnecting = true;
+	CreateTimer(RetryTime, Timer_ReconnectDB);
+}
+
+public Action Timer_ReconnectDB(Handle timer)
+{
+	Database.Connect(GotDatabase, "sourcebans", true);
+	return Plugin_Stop;
+}
+
+void CheckDBConnection(Database db, const char[] error)
+{
+	if (DB == null || db == null || !SQL_IsSameConnection(db, DB))
+		return;
+
+	if (StrContains(error, "Lost connection", false) != -1 || StrContains(error, "gone away", false) != -1)
+	{
+		delete DB;
+		ScheduleReconnect();
+	}
+}
+
+public void GotDatabase(Database db, const char[] error, any retry)
+{
+	if (db == null)
 	{
 		LogToFile(logFile, "Database failure: %s. See Docs: https://sbpp.github.io/docs/", error);
-		g_bConnecting = false;
-
-		// Parse the overrides backup!
-		ParseBackupConfig_Overrides();
+		ScheduleReconnect();
+		if (!retry)
+			ParseBackupConfig_Overrides();
 		return;
 	}
 
-	DB = db;
+	// A persistent connection may still be held by another plugin. Keep the
+	// original handle private until the server answers a round trip.
+	db.Query(DB_ProbeDone, "SELECT 1", db);
+}
 
+public void DB_ProbeDone(Database db, DBResultSet results, const char[] error, any data)
+{
+	Database candidate = view_as<Database>(data);
+	if (results == null || !results.FetchRow())
+	{
+		LogToFile(logFile, "Database probe failed: %s", error);
+		delete candidate;
+		ScheduleReconnect();
+		return;
+	}
+
+	DB = candidate;
+	g_bConnecting = false;
+	RunInitQueries();
+}
+
+void RunInitQueries()
+{
 	char query[1024];
 
 	// Set character set to UTF8MB4 in the database
@@ -1224,8 +1288,6 @@ public void GotDatabase(Database db, const char[] error, any data)
 		#endif
 		loadAdmins = false;
 	}
-	g_bConnecting = false;
-
 	CheckConnectedClientBans();
 }
 
@@ -1270,6 +1332,7 @@ public void VerifyInsert(Database db, DBResultSet results, const char[] error, D
 	if (results == null)
 	{
 		LogToFile(logFile, "Verify Insert Query Failed: %s", error);
+		CheckDBConnection(db, error);
 		UTIL_InsertTempBan(admin, client, targetUserId, time, name, auth, gameAuth, ip, reason, adminAuth, adminIp);
 		return;
 	}
@@ -1325,12 +1388,13 @@ public void SelectBanIpCallback(Database db, DBResultSet results, const char[] e
 	dataPack.ReadString(targetAuth, sizeof(targetAuth));
 	dataPack.ReadString(adminAuth, sizeof(adminAuth));
 	dataPack.ReadString(adminIp, sizeof(adminIp));
-	DB.Escape(reason, banReason, sizeof(banReason));
-	DB.Escape(targetName, sTEscapedName, sizeof(sTEscapedName));
+	db.Escape(reason, banReason, sizeof(banReason));
+	db.Escape(targetName, sTEscapedName, sizeof(sTEscapedName));
 
 	if (results == null)
 	{
 		LogToFile(logFile, "Ban IP Select Query Failed: %s", error);
+		CheckDBConnection(db, error);
 		if (admin && IsClientInGame(admin))
 			PrintToChat(admin, "%s%t", Prefix, "Ban Fail");
 		else
@@ -1417,6 +1481,7 @@ public void InsertBanIpCallback(Database db, DBResultSet results, const char[] e
 	if (results == null)
 	{
 		LogToFile(logFile, "Ban IP Insert Query Failed: %s", error);
+		CheckDBConnection(db, error);
 		if (admin && IsClientInGame(admin))
 			PrintToChat(admin, "%ssm_banip failed", Prefix);
 		return;
@@ -1449,6 +1514,7 @@ public void SelectUnbanCallback(Database db, DBResultSet results, const char[] e
 	if (results == null)
 	{
 		LogToFile(logFile, "Unban Select Query Failed: %s", error);
+		CheckDBConnection(db, error);
 		if (admin && IsClientInGame(admin))
 		{
 			PrintToChat(admin, "%ssm_unban failed", Prefix);
@@ -1509,6 +1575,7 @@ public void InsertUnbanCallback(Database db, DBResultSet results, const char[] e
 	if (results == null)
 	{
 		LogToFile(logFile, "Unban Insert Query Failed: %s", error);
+		CheckDBConnection(db, error);
 		if (admin && IsClientInGame(admin))
 		{
 			PrintToChat(admin, "%ssm_unban failed", Prefix);
@@ -1544,6 +1611,7 @@ public void SelectAddbanCallback(Database db, DBResultSet results, const char[] 
 	if (results == null)
 	{
 		LogToFile(logFile, "Add Ban Select Query Failed: %s", error);
+		CheckDBConnection(db, error);
 
 		if (admin && IsClientInGame(admin))
 			PrintToChat(admin, "%s%t", Prefix, "Ban Fail");
@@ -1597,6 +1665,7 @@ public void InsertAddbanCallback(Database db, DBResultSet results, const char[] 
 	if (results == null)
 	{
 		LogToFile(logFile, "Add Ban Insert Query Failed: %s", error);
+		CheckDBConnection(db, error);
 		if (admin && IsClientInGame(admin))
 		{
 			PrintToChat(admin, "%ssm_addban failed", Prefix);
@@ -1712,6 +1781,7 @@ public void AddedFromSQLiteCallback(Database db, DBResultSet results, const char
 		RemoveBan(gameAuth, BANFLAG_AUTHID);
 
 	} else {
+		CheckDBConnection(db, error);
 		// the insert failed so we leave the record in the queue and increase our temporary ban
 		BanIdentity(gameAuth, ProcessQueueTime, BANFLAG_AUTHID, "", "", 0);
 	}
@@ -1763,12 +1833,16 @@ public void ErrorCheckCallback(Database db, DBResultSet results, const char[] er
 	if (results == null)
 	{
 		LogToFile(logFile, "Query Failed: %s", error);
+		CheckDBConnection(db, error);
 	}
 }
 
 public void VerifyBan(Database db, DBResultSet results, const char[] error, int userid)
 {
 	char clientAuth[MAX_AUTHID_LENGTH], clientIp[16];
+
+	if (results == null)
+		CheckDBConnection(db, error);
 
 	int client = GetClientOfUserId(userid);
 
@@ -1807,11 +1881,11 @@ public void VerifyBan(Database db, DBResultSet results, const char[] error, int 
 
 				FormatEx(sQuery, sizeof sQuery, "UPDATE %s_bans SET `ip` = '%s' WHERE `bid` = '%d'", DatabasePrefix, clientIp, iBid);
 
-				DB.Query(SQL_OnIPMend, sQuery, client);
+				db.Query(SQL_OnIPMend, sQuery, client);
 			}
 		}
 
-		DB.Escape(g_sName[client], Name, sizeof Name);
+		db.Escape(g_sName[client], Name, sizeof Name);
 
 		// Without a usable IP (e.g. SDR client) never match IP bans: an empty
 		// address would otherwise match any type=1 row with a blank IP.
@@ -2624,6 +2698,7 @@ void DB_OnBanBySteamIdSelect(Database db, DBResultSet results, const char[] erro
 	if (results == null)
 	{
 		LogToFile(logFile, "[SBPP] BanPlayerBySteamId select failed: %s", error);
+		CheckDBConnection(db, error);
 		delete pack;
 		return;
 	}
@@ -2700,6 +2775,7 @@ void DB_OnBanBySteamIdInsert(Database db, DBResultSet results, const char[] erro
 	if (results == null)
 	{
 		LogToFile(logFile, "[SBPP] BanPlayerBySteamId insert failed: %s", error);
+		CheckDBConnection(db, error);
 		return;
 	}
 
@@ -2718,6 +2794,12 @@ public int Native_SBReportPlayer(Handle plugin, int numParams)
 	if (numParams < 3)
 	{
 		ThrowNativeError(SP_ERROR_NATIVE, "Invalid amount of arguments. Received %d arguments", numParams);
+		return 0;
+	}
+
+	if (DB == null)
+	{
+		LogToFile(logFile, "Cannot submit player report: database unavailable.");
 		return 0;
 	}
 
@@ -2763,6 +2845,7 @@ public void SQL_OnReportPlayer(Database db, DBResultSet results, const char[] er
 	if (results == null)
 	{
 		LogToFile(logFile, "Failed to submit report: %s", error);
+		CheckDBConnection(db, error);
 		delete dataPack;
 	}
 	else
@@ -3315,7 +3398,7 @@ stock AdminFlag[] CreateFlagLetters()
 stock void AccountForLateLoading()
 {
 	// The database connects asynchronously, so the actual ban checks run from
-	// GotDatabase once it's up.
+	// RunInitQueries once it's up.
 	for (int i = 1; i <= MaxClients; i++)
 	{
 		if (IsClientConnected(i))
