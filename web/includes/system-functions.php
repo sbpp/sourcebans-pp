@@ -520,7 +520,7 @@ function checkMultiplePlayers(int $sid, array $steamids): array
  */
 function GetCommunityName(string $steamid): string
 {
-    $endpoint = 'http://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?'
+    $endpoint = 'https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?'
         . http_build_query([
             'key'      => STEAMAPIKEY,
             'steamids' => \SteamID\SteamID::toSteam64($steamid),

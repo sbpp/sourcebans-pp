@@ -748,8 +748,8 @@ function api_bans_get_groups(array $params): array
         return ['groups' => []];
     }
 
-    $headers = @get_headers('http://steamcommunity.com/profiles/' . $friendid . '/', 1);
-    $base = !empty($headers['Location']) ? $headers['Location'] : 'http://steamcommunity.com/profiles/' . $friendid . '/';
+    $headers = @get_headers('https://steamcommunity.com/profiles/' . $friendid . '/', 1);
+    $base = !empty($headers['Location']) ? $headers['Location'] : 'https://steamcommunity.com/profiles/' . $friendid . '/';
     $raw = (string)@file_get_contents($base . '?xml=1');
     preg_match('/<privacyState>([^\]]*)<\/privacyState>/', $raw, $status);
 
@@ -761,7 +761,7 @@ function api_bans_get_groups(array $params): array
             $result = $xml->xpath('/profile/groups/group');
             foreach ($result ?? [] as $node) {
                 if (empty($node->groupName)) {
-                    $memberlistxml = (string)@file_get_contents('http://steamcommunity.com/gid/' . $node->groupID64 . '/memberslistxml/?xml=1');
+                    $memberlistxml = (string)@file_get_contents('https://steamcommunity.com/gid/' . $node->groupID64 . '/memberslistxml/?xml=1');
                     $memberlistxml = str_replace('&', '', $memberlistxml);
                     $groupxml = @simplexml_load_string($memberlistxml);
                     if ($groupxml) {
@@ -797,7 +797,7 @@ function api_bans_ban_friends(array $params): array
 
     $steam = SteamID::toSteam64($friendid);
     $apiKey = _api_bans_steam_api_key();
-    $raw = @file_get_contents('http://api.steampowered.com/ISteamUser/GetFriendList/v0001/?key=' . $apiKey . '&steamid=' . $steam . '&relationship=friend');
+    $raw = @file_get_contents('https://api.steampowered.com/ISteamUser/GetFriendList/v0001/?key=' . $apiKey . '&steamid=' . $steam . '&relationship=friend');
     $data = $raw ? json_decode($raw, true) : null;
     $friends = $data['friendslist']['friends'] ?? null;
 
