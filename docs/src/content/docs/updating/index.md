@@ -65,6 +65,10 @@ want the `sourcebans-pp-X.Y.Z.webpanel-only.zip` for the web side and
    The updater walks through each pending database migration. When
    it prints **`Installation up-to-date.`**, the schema is current.
 
+   If migration 700 reports an invalid `DB_CHARSET`, check the character
+   set name in `config.php`. Use only letters, digits and underscores
+   (for example, `utf8mb4`), then run the updater again.
+
 6. **Delete the `updater/` directory** when it's done.
 
 :::caution
