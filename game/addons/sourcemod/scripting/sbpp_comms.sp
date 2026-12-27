@@ -1730,6 +1730,7 @@ public void Query_ProcessQueue(Database db, DBResultSet results, const char[] er
 		int startTime = results.FetchInt(3);
 		results.FetchString(4, reason, sizeof(reason));
 		results.FetchString(5, name, sizeof(name));
+		RepairPlayerName(name, sizeof(name), auth);
 		results.FetchString(6, adminAuth, sizeof(adminAuth));
 		results.FetchString(7, adminIp, sizeof(adminIp));
 		int type = results.FetchInt(8);
@@ -2769,6 +2770,52 @@ stock bool TempUnBlock(DataPack dataPack)
 	}
 }
 
+// A byte limit can split a character even when the original name was valid.
+int NameCharWidth(const char[] name, int remaining)
+{
+	int lead = name[0] & 0xFF;
+	if (lead < 0x80)
+		return 1;
+	if (lead < 0xC2 || lead > 0xF4)
+		return 0;
+
+	int width = lead < 0xE0 ? 2 : (lead < 0xF0 ? 3 : 4);
+	if (remaining < width)
+		return 0;
+	for (int i = 1; i < width; i++)
+	{
+		if ((name[i] & 0xC0) != 0x80)
+			return 0;
+	}
+
+	// Exclude overlong sequences, UTF-16 surrogates and values above U+10FFFF.
+	int second = name[1] & 0xFF;
+	if ((lead == 0xE0 && second < 0xA0) || (lead == 0xED && second >= 0xA0)
+		|| (lead == 0xF0 && second < 0x90) || (lead == 0xF4 && second >= 0x90))
+		return 0;
+	return width;
+}
+
+void RepairPlayerName(char[] name, int capacity, const char[] auth)
+{
+	int length = strlen(name);
+	int written = 0;
+	for (int i = 0; i < length;)
+	{
+		int width = NameCharWidth(name[i], length - i);
+		if (!width)
+		{
+			i++;
+			continue;
+		}
+		for (int j = 0; j < width; j++)
+			name[written++] = name[i++];
+	}
+	name[written] = '\0';
+	if (length && !written)
+		strcopy(name, capacity, auth);
+}
+
 stock void InsertTempBlock(int length, int type, const char[] name, const char[] auth, const char[] reason, const char[] adminAuth, const char[] adminIp)
 {
 	LogMessage("Saving punishment for %s into queue", auth);
@@ -3171,6 +3218,7 @@ stock void SavePunishment(int admin = 0, int target, int type, int length = -1, 
 
 	char sName[MAX_NAME_LENGTH];
 	strcopy(sName, sizeof(sName), g_sName[target]);
+	RepairPlayerName(sName, sizeof(sName), targetAuth);
 
 	if (DB_Connect())
 	{
